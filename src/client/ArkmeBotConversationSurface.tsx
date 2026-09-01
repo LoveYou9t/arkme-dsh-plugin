@@ -89,7 +89,13 @@ function botWithActivity(bot: ArkmeBotSummary, messages: readonly ArkmeBotConver
   if (latest === undefined) return bot
   return {
     ...bot,
-    ...(latest.createdAtMillis > 0 ? { latestMessageAtMillis: latest.createdAtMillis } : {}),
+    ...(latest.createdAtMillis > 0 ? {
+      latestMessageAtMillis: latest.createdAtMillis,
+      conversationListActivityAtMillis: Math.max(
+        bot.conversationListActivityAtMillis ?? 0,
+        latest.createdAtMillis,
+      ),
+    } : {}),
     ...(latest.content === '' ? {} : { latestMessagePreview: latest.content }),
   }
 }

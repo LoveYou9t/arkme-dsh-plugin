@@ -600,6 +600,44 @@ describe('ArkmeService Bot owner adapter', () => {
     expect(JSON.stringify(source)).not.toContain('bot-owner-id-chat')
   })
 
+  it('does not wait for sidebar restoration before opening a Chat-owned Bot', async () => {
+    const sessions = new BotTestSessionStore({ userId: 10001, accessToken: 'access', refreshToken: 'refresh' })
+    let releasePreferenceQuery!: (response: Response) => void
+    const preferenceQuery = new Promise<Response>(resolve => { releasePreferenceQuery = resolve })
+    let preferenceQueryStarted!: () => void
+    const queryStarted = new Promise<void>(resolve => { preferenceQueryStarted = resolve })
+    const service = new ArkmeService(config, sessions, stateStore, async input => {
+      const url = String(input)
+      if (url.endsWith('/bot/list')) return json({ code: 200, data: { bots: [{
+        bot_id: 'bot-owner-id-nonblocking', name: '不阻塞 Bot', provider: 'openclaw', description: '', status: 'offline',
+        subject_uid: '', chat_session_uid: 'chat-session-nonblocking',
+      }] } })
+      if (url.endsWith('/bot/private-chat/open')) return json({ code: 200, data: {
+        chat_session_uid: 'chat-session-nonblocking', messages: [],
+      } })
+      if (url.endsWith('/conversation-list/preferences/query')) {
+        preferenceQueryStarted()
+        return await preferenceQuery
+      }
+      throw new Error(`unexpected request ${url}`)
+    })
+    const botRef = (await service.listBots()).items[0]!.botRef
+
+    const source = await service.openBotChat(botRef)
+    await queryStarted
+
+    expect(source).toMatchObject({ kind: 'private_chat', displayName: '不阻塞 Bot' })
+    releasePreferenceQuery(json({ code: 200, data: { items: [{
+      entity_kind: 1,
+      entity_uid: 'chat-session-nonblocking',
+      visibility_state: 1,
+      dismissed_through_seq: 0,
+      dismissed_through_activity_at: 0,
+      revision: 0,
+      updated_at: 0,
+    }] } }))
+  })
+
   it('rejects a legacy Bot session id instead of resolving a compatibility route', async () => {
     const calls: Array<{ url: string; body: unknown }> = []
     const sessions = new BotTestSessionStore({ userId: 10001, accessToken: 'access', refreshToken: 'refresh' })

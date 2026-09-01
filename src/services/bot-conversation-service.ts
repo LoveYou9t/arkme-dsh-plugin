@@ -34,6 +34,7 @@ interface BotConversationOwnerAdapter {
 interface BotConversationRegistryPort {
   listBots(options?: { signal?: AbortSignal }): Promise<ArkmeBotList>
   openBotRef(botRef: string, expectedUserId: number): Promise<ArkmeBotRefPayload>
+  rememberConversationListActivity(botRef: string, activityAtMillis: number): void
 }
 
 interface ChatBotConversationPort {
@@ -136,7 +137,13 @@ function withLatestActivity(bot: ArkmeBotSummary, messages: readonly ArkmeBotCon
   if (latest === undefined) return bot
   return {
     ...bot,
-    ...(latest.createdAtMillis > 0 ? { latestMessageAtMillis: latest.createdAtMillis } : {}),
+    ...(latest.createdAtMillis > 0 ? {
+      latestMessageAtMillis: latest.createdAtMillis,
+      conversationListActivityAtMillis: Math.max(
+        bot.conversationListActivityAtMillis ?? 0,
+        latest.createdAtMillis,
+      ),
+    } : {}),
     ...(latest.content === '' ? {} : { latestMessagePreview: latest.content }),
   }
 }
@@ -349,7 +356,13 @@ export class BotConversationService {
           session,
           reference: { ...reference, target: reference.target },
         }, options.signal)
-        return withLatestActivity(bot, conversation.messages)
+        const hydrated = withLatestActivity(bot, conversation.messages)
+        this.bot.rememberConversationListActivity(
+          bot.botRef,
+          hydrated.conversationListActivityAtMillis
+            ?? hydrated.latestMessageAtMillis ?? hydrated.createdAtMillis ?? 0,
+        )
+        return hydrated
       } catch {
         return bot
       }
@@ -359,12 +372,16 @@ export class BotConversationService {
 
   async open(botRef: string, options: { signal?: AbortSignal } = {}): Promise<ArkmeBotConversation> {
     const context = await this.context(botRef)
-    return await this.adapter(context).open(context, options.signal)
+    const conversation = await this.adapter(context).open(context, options.signal)
+    this.rememberConversationActivity(botRef, conversation.messages)
+    return conversation
   }
 
   async refresh(botRef: string, options: { signal?: AbortSignal } = {}): Promise<ArkmeBotConversation> {
     const context = await this.context(botRef)
-    return await this.adapter(context).refresh(context, options.signal)
+    const conversation = await this.adapter(context).refresh(context, options.signal)
+    this.rememberConversationActivity(botRef, conversation.messages)
+    return conversation
   }
 
   async send(
@@ -374,6 +391,7 @@ export class BotConversationService {
   ): Promise<ArkmeBotConversationSendResult> {
     const context = await this.context(botRef)
     const result = await this.adapter(context).send(context, content, options.signal)
+    this.rememberConversationActivity(botRef, [result.userMessage, ...result.botMessages])
     if (context.reference.target.kind === 'subject') await this.invalidateRecordProjection()
     return result
   }
@@ -419,5 +437,16 @@ export class BotConversationService {
 
   private adapter(context: BotConversationContext): BotConversationOwnerAdapter {
     return context.reference.target.kind === 'subject' ? this.subject : this.chatAdapter
+  }
+
+  private rememberConversationActivity(
+    botRef: string,
+    messages: readonly ArkmeBotConversationMessage[],
+  ): void {
+    const activityAtMillis = messages.reduce(
+      (latest, message) => Math.max(latest, message.createdAtMillis),
+      0,
+    )
+    this.bot.rememberConversationListActivity(botRef, activityAtMillis)
   }
 }
